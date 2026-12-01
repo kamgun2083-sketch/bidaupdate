@@ -184,7 +184,7 @@
         .login-box h2 { color: var(--police-blue); margin-top: 0; font-size: 18px; }
         .login-error { color: #d9534f; font-size: 12px; margin-top: 10px; display: none; }
 
-        #modal-overlay, #not-on-leave-modal, #add-employee-modal, #transfer-modal {
+        #modal-overlay, #not-on-leave-modal, #add-employee-modal, #transfer-modal, #leave-rank-modal {
             position: fixed;
             top: 0; left: 0; width: 100%; height: 100%;
             background-color: rgba(0,0,0,0.5);
@@ -275,6 +275,18 @@
             </div>
             <button onclick="downloadNotOnLeaveExcel()" style="background: #28a745; margin-top: 15px;">Excel डाउनलोड गर्नुहोस्</button>
             <button onclick="closeNotOnLeaveModal()" style="background: #6c757d; margin-top: 5px;">बन्द गर्ने</button>
+        </div>
+    </div>
+
+    <!-- दर्जागत संख्या र प्रकार तालिकामा क्लिक गर्दा देखिने नामावली Modal -->
+    <div id="leave-rank-modal">
+        <div class="modal-box" style="max-width: 900px;">
+            <h4 id="leave_rank_title"></h4>
+            <div id="leave_rank_content" style="margin-top: 10px; max-height: 340px; overflow-y: auto;">
+                <!-- Table will be injected here -->
+            </div>
+            <button onclick="downloadLeaveRankExcel()" style="background: #28a745; margin-top: 15px;">Excel डाउनलोड गर्नुहोस्</button>
+            <button onclick="closeLeaveRankModal()" style="background: #6c757d; margin-top: 5px;">बन्द गर्ने</button>
         </div>
     </div>
 
@@ -1864,7 +1876,8 @@
             return (m >= 1 && m <= 12) ? m : 0;
         }
 
-        function renderLeaveTypeRankSummary() {
+        // छानिएको अवधिका बिदा: प्रकार अनुसार र जम्मा कर्मचारी (कोड -> बिदाका रेकर्ड)
+        function collectLeavePeople() {
             let latestYear = 0;
             leavesData.forEach(item => {
                 const y = getLeaveYear(item.startDate);
@@ -1882,8 +1895,8 @@
 
             // एक कर्मचारीलाई एक प्रकारको बिदामा एकपटक मात्र गणना गरिन्छ
             const typePeople = {};
-            LEAVE_TYPE_LIST.forEach(t => { typePeople[t] = new Set(); });
-            const anyPeople = new Set();
+            LEAVE_TYPE_LIST.forEach(t => { typePeople[t] = new Map(); });
+            const anyPeople = new Map();
             leavesData.forEach(item => {
                 if (getLeaveYear(item.startDate) !== year) return;
                 if (period.charAt(0) === 'c' || period.charAt(0) === 'm') {
@@ -1895,29 +1908,133 @@
                 if (!employeeDatabase[code]) return;
                 let t = String(item.type).trim();
                 if (!typePeople[t]) t = "अन्य";
-                typePeople[t].add(code);
-                anyPeople.add(code);
+                const rec = { type: t, days: parseInt(item.days) || 0, startDate: item.startDate, returnDate: item.returnDate };
+                if (!typePeople[t].has(code)) typePeople[t].set(code, []);
+                typePeople[t].get(code).push(rec);
+                if (!anyPeople.has(code)) anyPeople.set(code, []);
+                anyPeople.get(code).push(rec);
             });
+            return { year: year, periodLabel: periodLabel, typePeople: typePeople, anyPeople: anyPeople };
+        }
 
-            const rowHtml = (label, codes, isTotal) => {
+        function renderLeaveTypeRankSummary() {
+            const data = collectLeavePeople();
+
+            // संख्या ० भन्दा बढी भए क्लिक गर्न मिल्ने (ti = बिदाको प्रकारको क्रम, -1 = सबै; ri = दर्जाको क्रम, -1 = सबै)
+            const numCell = (n, ti, ri, bold) => n > 0
+                ? `<td onclick="openLeaveRankList(${ti}, ${ri})" style="cursor: pointer; color: #0b5ed7; text-decoration: underline;${bold ? ' font-weight: bold;' : ''}" title="नामावली हेर्न क्लिक गर्नुहोस्">${n}</td>`
+                : `<td${bold ? ' style="font-weight: bold;"' : ''}>${n}</td>`;
+
+            const rowHtml = (label, map, ti, isTotal) => {
                 const c = {};
                 RANK_COLUMN_LIST.forEach(r => { c[r] = 0; });
-                codes.forEach(code => {
+                map.forEach((recs, code) => {
                     const r = String(employeeDatabase[code].rank).trim();
                     if (c.hasOwnProperty(r)) c[r]++;
                 });
                 const total = RANK_COLUMN_LIST.reduce((sum, r) => sum + c[r], 0);
-                return `<tr${isTotal ? ' style="font-weight: bold; background: #f1f3f5;"' : ''}><td>${label}</td>${RANK_COLUMN_LIST.map(r => `<td>${c[r]}</td>`).join('')}<td style="font-weight: bold;">${total}</td></tr>`;
+                return `<tr${isTotal ? ' style="font-weight: bold; background: #f1f3f5;"' : ''}><td>${label}</td>${RANK_COLUMN_LIST.map((r, ri) => numCell(c[r], ti, ri, false)).join('')}${numCell(total, ti, -1, true)}</tr>`;
             };
 
-            let rowsHtml = LEAVE_TYPE_LIST.map(t => rowHtml(t, typePeople[t], false)).join('');
-            rowsHtml += rowHtml('जम्मा (कुनै पनि बिदा बसेका)', anyPeople, true);
+            let rowsHtml = LEAVE_TYPE_LIST.map((t, ti) => rowHtml(t, data.typePeople[t], ti, false)).join('');
+            rowsHtml += rowHtml('जम्मा (कुनै पनि बिदा बसेका)', data.anyPeople, -1, true);
 
-            document.getElementById('leave_type_rank_year').innerText = year ? `(साल ${year}, ${periodLabel})` : `(${periodLabel})`;
+            document.getElementById('leave_type_rank_year').innerText = data.year ? `(साल ${data.year}, ${data.periodLabel})` : `(${data.periodLabel})`;
             document.getElementById('leave_type_rank_content').innerHTML = `<table>
                 <thead><tr><th>बिदाको प्रकार</th>${RANK_COLUMN_LIST.map(r => `<th>${r}</th>`).join('')}<th>जम्मा</th></tr></thead>
                 <tbody>${rowsHtml}</tbody>
-            </table>`;
+            </table>
+            <p style="font-size: 12px; color: #666; margin: 6px 0 0;">नामावली हेर्न र Excel मा डाउनलोड गर्न संख्या (निलो रङको) मा क्लिक गर्नुहोस्।</p>`;
+        }
+
+        // ---- संख्यामा क्लिक गर्दा नामावली देखाउने र Excel (CSV) मा डाउनलोड गर्ने ----
+        let leaveRankRows = [];
+        let leaveRankFileName = 'बिदा_बसेका_नामावली.csv';
+
+        function escapeHtmlText(v) {
+            return String(v).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+        }
+
+        function getLeaveRankRows(ti, ri) {
+            const data = collectLeavePeople();
+            const map = ti >= 0 ? data.typePeople[LEAVE_TYPE_LIST[ti]] : data.anyPeople;
+            const rankName = ri >= 0 ? RANK_COLUMN_LIST[ri] : null;
+            const people = [];
+            map.forEach((recs, code) => {
+                const emp = employeeDatabase[code];
+                if (!emp) return;
+                const rank = String(emp.rank).trim();
+                if (rankName && rank !== rankName) return;
+                people.push({ code: code, rank: rank, name: emp.name, recs: recs });
+            });
+            people.sort((a, b) => (RANK_COLUMN_LIST.indexOf(a.rank) - RANK_COLUMN_LIST.indexOf(b.rank)) ||
+                String(a.code).localeCompare(String(b.code), undefined, { numeric: true }));
+
+            // हरेक बिदा एउटा पङ्क्ति: सुरु मिति र हाजिर हुने मिति सहित (मिति अनुसार क्रमबद्ध)
+            const rows = [];
+            people.forEach(pr => {
+                pr.recs.slice().sort((x, y) => parseDateToComparableNumber(x.startDate) - parseDateToComparableNumber(y.startDate)).forEach(r => {
+                    rows.push({
+                        code: pr.code,
+                        rank: pr.rank,
+                        name: pr.name,
+                        type: r.type,
+                        startDate: formatDate(r.startDate),
+                        returnDate: formatDate(r.returnDate),
+                        days: r.days
+                    });
+                });
+            });
+            return { rows: rows, peopleCount: people.length, data: data, rankName: rankName };
+        }
+
+        function openLeaveRankList(ti, ri) {
+            const res = getLeaveRankRows(ti, ri);
+            leaveRankRows = res.rows;
+            const typeLabel = ti >= 0 ? `${LEAVE_TYPE_LIST[ti]} बसेका` : 'कुनै पनि बिदा बसेका';
+            const rankLabel = res.rankName ? `दर्जा: ${res.rankName}` : 'सबै दर्जा';
+            const periodText = `साल ${res.data.year}, ${res.data.periodLabel}`;
+            document.getElementById('leave_rank_title').innerText = `${typeLabel} कर्मचारीहरूको नामावली — ${rankLabel} (${periodText}) — ${res.peopleCount} जना, ${leaveRankRows.length} वटा बिदा`;
+            leaveRankFileName = `${typeLabel}_${rankLabel}_${res.data.periodLabel}.csv`.replace(/[\\\/:*?"<>|\s]+/g, '_');
+
+            const contentDiv = document.getElementById('leave_rank_content');
+            if (leaveRankRows.length === 0) {
+                contentDiv.innerHTML = `<p style="text-align:center; color:#777;">कुनै कर्मचारी भेटिएन।</p>`;
+            } else {
+                contentDiv.innerHTML = `<table>
+                    <thead><tr><th>क्र.सं.</th><th>कम्प्युटर कोड</th><th>दर्जा</th><th>नाम थर</th><th>बिदाको प्रकार</th><th>सुरु मिति</th><th>हाजिर हुने मिति</th><th>दिन</th></tr></thead>
+                    <tbody>
+                        ${leaveRankRows.map((r, i) => `<tr><td>${i + 1}</td><td>${escapeHtmlText(r.code)}</td><td>${escapeHtmlText(r.rank)}</td><td>${escapeHtmlText(r.name)}</td><td>${escapeHtmlText(r.type)}</td><td>${escapeHtmlText(r.startDate)}</td><td>${escapeHtmlText(r.returnDate)}</td><td>${r.days}</td></tr>`).join('')}
+                    </tbody>
+                </table>`;
+            }
+            document.getElementById('leave-rank-modal').style.display = 'flex';
+        }
+
+        function closeLeaveRankModal() {
+            document.getElementById('leave-rank-modal').style.display = 'none';
+        }
+
+        function buildLeaveRankCsv(rows) {
+            const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+            // वि.सं. मितिलाई Excel ले अंग्रेजी मिति नठानोस् भनेर text को रूपमा राख्ने
+            const d = v => '"=""' + String(v).replace(/"/g, '') + '"""';
+            let csv = "\uFEFFक्र.सं.,कम्प्युटर कोड,दर्जा,नाम थर,बिदाको प्रकार,सुरु मिति,हाजिर हुने मिति,दिन\n";
+            rows.forEach((r, i) => {
+                csv += [i + 1, q(r.code), q(r.rank), q(r.name), q(r.type), d(r.startDate), d(r.returnDate), r.days].join(',') + "\n";
+            });
+            return csv;
+        }
+
+        function downloadLeaveRankExcel() {
+            const blob = new Blob([buildLeaveRankCsv(leaveRankRows)], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = leaveRankFileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
         }
 
         function renderTables() {
