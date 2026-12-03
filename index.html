@@ -1973,6 +1973,10 @@
             // हरेक बिदा एउटा पङ्क्ति: सुरु मिति र हाजिर हुने मिति सहित (मिति अनुसार क्रमबद्ध)
             const rows = [];
             people.forEach(pr => {
+                // कर्मचारीको जम्मा बिदा (छानिएको अवधिमा सबै प्रकारका बिदा मिलाएर)
+                const allRecs = data.anyPeople.get(pr.code) || pr.recs;
+                const totalDays = allRecs.reduce((sum, r) => sum + r.days, 0);
+                const totalTimes = allRecs.length;
                 pr.recs.slice().sort((x, y) => parseDateToComparableNumber(x.startDate) - parseDateToComparableNumber(y.startDate)).forEach(r => {
                     rows.push({
                         code: pr.code,
@@ -1981,7 +1985,9 @@
                         type: r.type,
                         startDate: formatDate(r.startDate),
                         returnDate: formatDate(r.returnDate),
-                        days: r.days
+                        days: r.days,
+                        totalDays: totalDays,
+                        totalTimes: totalTimes
                     });
                 });
             });
@@ -2002,11 +2008,12 @@
                 contentDiv.innerHTML = `<p style="text-align:center; color:#777;">कुनै कर्मचारी भेटिएन।</p>`;
             } else {
                 contentDiv.innerHTML = `<table>
-                    <thead><tr><th>क्र.सं.</th><th>कम्प्युटर कोड</th><th>दर्जा</th><th>नाम थर</th><th>बिदाको प्रकार</th><th>सुरु मिति</th><th>हाजिर हुने मिति</th><th>दिन</th></tr></thead>
+                    <thead><tr><th>क्र.सं.</th><th>कम्प्युटर कोड</th><th>दर्जा</th><th>नाम थर</th><th>बिदाको प्रकार</th><th>सुरु मिति</th><th>हाजिर हुने मिति</th><th>दिन</th><th>जम्मा बिदा बसेको</th></tr></thead>
                     <tbody>
-                        ${leaveRankRows.map((r, i) => `<tr><td>${i + 1}</td><td>${escapeHtmlText(r.code)}</td><td>${escapeHtmlText(r.rank)}</td><td>${escapeHtmlText(r.name)}</td><td>${escapeHtmlText(r.type)}</td><td>${escapeHtmlText(r.startDate)}</td><td>${escapeHtmlText(r.returnDate)}</td><td>${r.days}</td></tr>`).join('')}
+                        ${leaveRankRows.map((r, i) => `<tr><td>${i + 1}</td><td>${escapeHtmlText(r.code)}</td><td>${escapeHtmlText(r.rank)}</td><td>${escapeHtmlText(r.name)}</td><td>${escapeHtmlText(r.type)}</td><td>${escapeHtmlText(r.startDate)}</td><td>${escapeHtmlText(r.returnDate)}</td><td>${r.days}</td><td style="font-weight: bold;">${r.totalDays} दिन (${r.totalTimes} पटक)</td></tr>`).join('')}
                     </tbody>
-                </table>`;
+                </table>
+                <p style="font-size: 12px; color: #666; margin: 6px 0 0;">जम्मा बिदा बसेको = सो कर्मचारीले छानिएको अवधिमा सबै प्रकारका बिदामा बसेको कुल दिन (पटक)।</p>`;
             }
             document.getElementById('leave-rank-modal').style.display = 'flex';
         }
@@ -2019,9 +2026,9 @@
             const q = v => '"' + String(v).replace(/"/g, '""') + '"';
             // वि.सं. मितिलाई Excel ले अंग्रेजी मिति नठानोस् भनेर text को रूपमा राख्ने
             const d = v => '"=""' + String(v).replace(/"/g, '') + '"""';
-            let csv = "\uFEFFक्र.सं.,कम्प्युटर कोड,दर्जा,नाम थर,बिदाको प्रकार,सुरु मिति,हाजिर हुने मिति,दिन\n";
+            let csv = "\uFEFFक्र.सं.,कम्प्युटर कोड,दर्जा,नाम थर,बिदाको प्रकार,सुरु मिति,हाजिर हुने मिति,दिन,जम्मा बिदा बसेको (दिन),जम्मा बिदा बसेको (पटक)\n";
             rows.forEach((r, i) => {
-                csv += [i + 1, q(r.code), q(r.rank), q(r.name), q(r.type), d(r.startDate), d(r.returnDate), r.days].join(',') + "\n";
+                csv += [i + 1, q(r.code), q(r.rank), q(r.name), q(r.type), d(r.startDate), d(r.returnDate), r.days, r.totalDays, r.totalTimes].join(',') + "\n";
             });
             return csv;
         }
